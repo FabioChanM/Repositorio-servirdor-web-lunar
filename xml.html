@@ -1,0 +1,626 @@
+
+<?xml version="1.0" encoding="utf-8"?>
+<#setting locale = "en_US">
+
+<#function getAttrPair attr value>
+<#if value?has_content>
+<#assign result="${attr}=\"${value}\"">
+<#return result>
+</#if>
+</#function>
+
+<#function getNodePair node attr value>
+<#if value?has_content>
+<#assign result="<${node} ${attr}=\"${value}\" />">
+<#return result>
+</#if>
+</#function>
+
+<#assign eurotyresSubsidiaryId = "12">
+
+<#if custom.multiCurrencyFeature == "true">
+<#assign "currencyCode" = transaction.currencysymbol>
+<#if transaction.exchangerate == 1>
+<#assign exchangeRate = 1>
+<#else>
+<#assign exchangeRate = transaction.exchangerate?string["0.000000"]>
+</#if>
+<#else>
+<#assign "currencyCode" = "MXN">
+<#assign exchangeRate = 1>
+</#if>
+<#if custom.oneWorldFeature == "true">
+<#assign customCompanyInfo = transaction.subsidiary>
+<#else>
+<#assign "customCompanyInfo" = companyinformation>
+</#if>
+<#if customer.isperson == "T">
+<#assign customerName = customer.firstname + ' ' + customer.lastname>
+<#else>
+<#assign "customerName" = customer.companyname>
+</#if>
+<#assign "summary" = custom.summary>
+<#assign "satCodes" = custom.satcodes>
+<#assign "totalAmount" = summary.subtotal - summary.totalDiscount>
+<#assign "companyTaxRegNumber" = custom.companyInfo.rfc>
+<#assign paymentMethod = satCodes.paymentMethod>
+<#assign paymentTerm = satCodes.paymentTerm>
+
+
+<#assign byTaxObject = summary.byTaxObject>
+
+<#assign "foreignTradeFeature" = custom.foreignTradeInfo?has_content?string('true','false')>
+<#assign "esComercioExterior" = transaction.custbody_mft_sat_foreign_trade>
+
+
+
+
+
+
+<#assign RCTotalImpuestosTrasladados = 0 />
+<#list summary.transferTaxesWNotZeroBase as customTaxItem>
+<#if !customTaxItem.taxFactorType?has_content || customTaxItem.taxFactorType != "Exento">
+<#assign RCTotalImpuestosTrasladados = RCTotalImpuestosTrasladados?number + customTaxItem.totalTaxBaseAmount?number * customTaxItem.taxRate?number />
+</#if>
+</#list>
+
+
+<cfdi:Comprobante
+xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+xmlns:cfdi="http://www.sat.gob.mx/cfd/4"
+xsi:schemaLocation="http://www.sat.gob.mx/cfd/4 http://www.sat.gob.mx/sitio_internet/cfd/4/cfdv40.xsd <#if esComercioExterior> http://www.sat.gob.mx/ComercioExterior20 http://www.sat.gob.mx/sitio_internet/cfd/ComercioExterior20/ComercioExterior20.xsd</#if>"
+Fecha="${transaction.createddate?string.iso_nz}"
+${getAttrPair("Folio",transaction.custbody_mx_cfdi_folio)}
+${getAttrPair("Serie",transaction.custbody_mx_cfdi_serie)}
+${getAttrPair("FormaPago",(paymentMethod)!"")!""}
+LugarExpedicion="${customCompanyInfo.zip}"
+${getAttrPair("MetodoPago",(paymentTerm)!"")!""}
+Exportacion="${transaction.custbody_mx_cfdi_sat_export_type?string[0..1]?trim}"
+TipoCambio="${exchangeRate}"
+Moneda="${currencyCode}"
+<#if transaction.shipmethod?has_content && transaction.shippingcost?has_content>
+SubTotal="${(summary.subtotal?number + transaction.shippingcost)?string["0.00"]}"
+<#else>
+SubTotal="${summary.subtotal?number?string["0.00"]}"
+</#if>
+TipoDeComprobante="${satCodes.proofType}"
+<#assign superTotal = RCTotalImpuestosTrasladados?number + summary.subtotal?number />
+
+
+<#if transaction.shipmethod?has_content && transaction.shippingcost?has_content>
+Total="${(summary.totalAmount?number + transaction.shippingtaxamount + transaction.shippingcost)?string["0.00"]}"
+<#else>
+Total="${summary.totalAmount?number?string["0.00"]}"
+</#if>
+
+Version="4.0"
+Descuento="${summary.totalDiscount?number?abs?string["0.00"]}">
+
+<#if transaction.recmachcustrecord_mx_rcs_orig_trans?has_content>
+
+<#list custom.relatedCfdis.types as cfdiRelType>
+<cfdi:CfdiRelacionados TipoRelacion="${cfdiRelType}">
+<#assign "cfdisArray" = custom.relatedCfdis.cfdis["k"+cfdiRelType?index]>
+<#if cfdisArray?has_content>
+<#list cfdisArray as cfdiIdx>
+<cfdi:CfdiRelacionado UUID="${transaction.recmachcustrecord_mx_rcs_orig_trans[cfdiIdx.index?number].custrecord_mx_rcs_uuid}" />
+</#list>
+</#if>
+</cfdi:CfdiRelacionados>
+</#list>
+</#if>
+<cfdi:Emisor
+Nombre="${customCompanyInfo.custrecord_mx_sat_registered_name}"
+RegimenFiscal="${satCodes.industryType}"
+Rfc="${companyTaxRegNumber}"
+/>
+<cfdi:Receptor
+<#if customer.custentity_mx_sat_registered_name?contains("'")>
+Nombre="${customer.custentity_mx_sat_registered_name}"
+<#else>
+Nombre='${customer.custentity_mx_sat_registered_name}'
+</#if>
+Rfc="${customer.custentity_mx_rfc}"
+UsoCFDI="${satCodes.cfdiUsage}"
+<#if customer.custentity_mx_rfc == "XEXX010101000">
+DomicilioFiscalReceptor="${customCompanyInfo.zip}"
+<#else>
+DomicilioFiscalReceptor="${custom.billaddr.customerdefaultzipcode}"
+</#if>
+RegimenFiscalReceptor="${satCodes.customerIndustryType}"
+<#if esComercioExterior>
+<#if customer.custentity_efx_fe_numregidtrib?has_content>
+NumRegIdTrib="${customer.custentity_efx_fe_numregidtrib}"
+<#else>
+NumRegIdTrib="${customer.custentity_mx_rfc}"
+</#if>
+ResidenciaFiscal="${custom.foreignTradeInfo.satAddressFields.Receptor.satcountry}"
+</#if>
+/>
+
+
+<#assign sumaImportesConceptos = 0>
+<#assign grupoArt = 0>
+<#assign sumaImporteImpuestos = 0>
+<#assign sumaBases = 0>
+<#assign sumaImportes = 0>
+<#assign hasOnlyGroup = true>
+
+
+
+<cfdi:Conceptos>
+
+
+<#if transaction.custbody_radi_factura_agrupada == true>
+<#assign percetTax = transaction.custbody_rdc_tax_to_use>
+<#assign pertentCantidad= "">
+<#if percetTax == "IVA 8%">
+<#assign pertentCantidad = "0.08000" />
+<#else>
+<#assign pertentCantidad = "0.16000" />
+</#if>
+<cfdi:Concepto
+Cantidad="1.000000"
+ClaveProdServ="${transaction.custbody_radi_factura_agrupada_cps}"
+ClaveUnidad="${transaction.custbody_radi_factura_agrupada_cu}"
+Descripcion="${transaction.custbody_radi_factura_agrupada_desc}"
+Importe="${summary.subtotal?number?string["0.00"]}"
+ValorUnitario="${summary.subtotal?number?string["0.00"]}"
+Descuento="0.00"
+ObjetoImp="02">
+
+<cfdi:Impuestos>
+<cfdi:Traslados>
+<cfdi:Traslado Base="${summary.subtotal?number?string["0.00"]}" Importe="${byTaxObject.totalNonWithHoldTaxAmt?number?string["0.00"]}" Impuesto="002" TasaOCuota="${pertentCantidad}" TipoFactor="Tasa"/>
+</cfdi:Traslados>
+</cfdi:Impuestos>
+</cfdi:Concepto>
+<#assign sumaImportesConceptos = byTaxObject.totalNonWithHoldTaxAmt?number>
+
+<#else>
+
+
+
+<#assign processedItems = []>
+<#list custom.items as customItem>
+<#assign "item" = transaction.item[customItem.line?number]>
+<#assign "taxes" = customItem.taxes>
+<#assign "itemSatCodes" = satCodes.items[customItem.line?number]>
+<#assign "itemSatUnitCode" = (customItem.satUnitCode)!""> <#--Aqui inicia la sucedura-->
+
+
+<#if !processedItems?seq_contains(customItem.line?number)>
+<#assign processedItems = processedItems + [customItem.line?number]>
+
+<#if customItem.type == "Group" && item.custcol_show_component_groupitems == true >
+<#assign grupoArt = 1>
+<#assign startGroupLine = customItem.line?number>
+<#assign continue = "true">
+<#assign lineaItem = 0>
+<#list transaction.item as itemTransaction>
+<#assign taxreference = itemTransaction.taxdetailsreference>
+<#if continue == "true">
+<#if lineaItem gte startGroupLine && itemTransaction.itemtype!="Group" && itemTransaction.itemtype!="EndGroup">
+<cfdi:Concepto
+<#assign "unitsId" = itemTransaction.units>
+<#if unitsId == "M">
+<#assign "itemSatUnitCode" = "MTR">
+<#elseif unitsId == "PZA">
+<#assign "itemSatUnitCode" = "H87">
+<#elseif unitsId == "SER">
+<#assign "itemSatUnitCode" = "E48">
+<#elseif unitsId == "ACT" || unitsId == "АСТ">
+<#assign "itemSatUnitCode" = "ACT">
+<#elseif unitsId == "LT">
+<#assign "itemSatUnitCode" = "LTR">
+<#elseif unitsId == "EQU">
+<#assign "itemSatUnitCode" = "KT">
+<#elseif unitsId == "HR">
+<#assign "itemSatUnitCode" = "HUR">
+<#elseif unitsId == "KG">
+<#assign "itemSatUnitCode" = "KGM">
+<#elseif unitsId == "KIT">
+<#assign "itemSatUnitCode" = "KT">
+<#elseif unitsId == "MT2">
+<#assign "itemSatUnitCode" = "MTK">
+<#elseif unitsId == "UD" || unitsId == "UNO">
+<#assign "itemSatUnitCode" = "C62">
+<#else>
+<#assign "itemSatUnitCode" = "H87">
+</#if>
+
+
+<#assign "itemSatCodes" = satCodes.items[itemTransaction_index]>
+<#if esComercioExterior>
+NoIdentificacion="${item.item}_${customItem.line?number + 1}"
+<#elseif item.custcol_efx_fe_upc_code?? && customCompanyInfo.id == eurotyresSubsidiaryId>
+NoIdentificacion="${item.custcol_efx_fe_upc_code}"
+</#if>
+Cantidad="${itemTransaction.quantity?string["0.000000"]}"
+${getAttrPair("ClaveProdServ",(itemSatCodes.itemCode)!"")!""}
+${getAttrPair("ClaveUnidad",itemSatUnitCode)!""}
+Descripcion=<#outputformat "XML">"${itemTransaction.description}"</#outputformat>
+Importe="${itemTransaction.amount?string["0.00"]}"
+ValorUnitario="${itemTransaction.rate?string["0.00"]}"
+Descuento="${(itemTransaction.totalDiscount?? && itemTransaction.totalDiscount?is_number)?then((itemTransaction.totalDiscount?abs?string['0.00']), '0.00')}"
+ObjetoImp="${itemSatCodes.taxObject}">
+<#if itemSatCodes.taxObject == "02">
+<cfdi:Impuestos>
+<#if transaction.taxdetails?has_content>
+<cfdi:Traslados>
+<#list transaction.taxdetails as customTaxItem>
+<#if customTaxItem.taxdetailsreference == taxreference>
+<#if customTaxItem.taxtype == "IVA 0%">
+<cfdi:Traslado Base="${customTaxItem.taxbasis?string["0.00"]}" Impuesto="002" TipoFactor="Exento" />
+</#if>
+
+<#if customTaxItem.taxtype == "IVA_MX">
+<cfdi:Traslado Base="${customTaxItem.taxbasis?string["0.00"]}" Importe= "${customTaxItem.taxamount?string["0.00"]}"
+<#assign sumaImportesConceptos = sumaImportesConceptos + customTaxItem.taxamount?string["0.00"]?number>
+
+<#assign sumaImporteImpuestos = sumaImporteImpuestos + customTaxItem.taxamount>
+<#assign sumaBases = sumaBases + customTaxItem.taxbasis>
+<#assign sumaImportes = sumaImportes + customTaxItem.taxamount>
+
+Impuesto="002" TasaOCuota="${customTaxItem.taxrate?string["0.000000"]}" TipoFactor="Tasa"/>
+</#if>
+</#if>
+</#list>
+</cfdi:Traslados>
+</#if>
+<#if taxes.whTaxItems?has_content>
+<cfdi:Retenciones>
+<#list taxes.whTaxItems as customTaxItem>
+<cfdi:Retencion Base="${customTaxItem.taxBaseAmount?number?string["0.00"]}" Importe="${customTaxItem.taxAmount?number?string["0.00"]}" Impuesto="${customTaxItem.satTaxCode}" TasaOCuota="${customTaxItem.taxRate?number?string["0.000000"]}" TipoFactor="${customTaxItem.taxFactorType}" />
+</#list>
+</cfdi:Retenciones>
+</#if>
+</cfdi:Impuestos>
+</#if>
+<#if item.custcol_radi_numero_pedimento?has_content>
+<#assign rawPedimentos = item.custcol_radi_numero_pedimento>
+<#assign trimmedPedimentos = rawPedimentos?replace(r"(?i)<br\s*/?>", "")?replace(r"[\n\r]", "")>
+<#assign arrayPedimentos = trimmedPedimentos?split(",")>
+<#list arrayPedimentos as pedimento>
+<#assign formattedNumeroPedimento = pedimento?replace("<br />","")?trim>
+<#if formattedNumeroPedimento?has_content>
+<cfdi:InformacionAduanera NumeroPedimento="${formattedNumeroPedimento?xml}" />
+</#if>
+</#list>
+</#if>
+${getNodePair("cfdi:CuentaPredial", "Numero" ,transaction.custcol_mx_txn_line_sat_cadastre_id)}
+</cfdi:Concepto>
+<#assign processedItems = processedItems + [itemTransaction_index]>
+</#if>
+</#if>
+<#if itemTransaction.type=="EndGroup">
+<#assign continue = "false">
+</#if>
+<#assign lineaItem = lineaItem+1>
+</#list>
+
+
+<#else>
+<#assign hasOnlyGroup = false>
+<cfdi:Concepto
+<#if esComercioExterior>
+NoIdentificacion="${item.item}_${customItem.line?number + 1}"
+<#elseif item.custcol_efx_fe_upc_code?? && customCompanyInfo.id == eurotyresSubsidiaryId>
+NoIdentificacion="${item.custcol_efx_fe_upc_code}"
+</#if>
+Cantidad="${item.quantity?string["0.000000"]}"
+${getAttrPair("ClaveProdServ",(itemSatCodes.itemCode)!"")!""}
+${getAttrPair("ClaveUnidad",itemSatUnitCode)!""}
+Descripcion=<#outputformat "XML">"${item.description}"</#outputformat>
+Importe="${customItem.amount?number?string["0.00"]}"
+ValorUnitario="${customItem.rate?number?string["0.00"]}"
+Descuento="${customItem.totalDiscount?number?abs?string["0.00"]}"
+ObjetoImp="${itemSatCodes.taxObject}">
+<#if itemSatCodes.taxObject == "02">
+<cfdi:Impuestos>
+<#if taxes.taxItems?has_content>
+<cfdi:Traslados>
+<#list taxes.taxItems as customTaxItem>
+<#if customTaxItem.taxFactorType == "Exento">
+<cfdi:Traslado Base="${customTaxItem.taxBaseAmount?number?string["0.00"]}" Impuesto="${customTaxItem.satTaxCode}" TipoFactor="${customTaxItem.taxFactorType}" />
+</#if>
+<#if !customTaxItem.taxFactorType?has_content || customTaxItem.taxFactorType != "Exento">
+<cfdi:Traslado Base="${customTaxItem.taxBaseAmount?number?string["0.00"]}"
+
+<#assign RCImporte = customTaxItem.taxBaseAmount?number * customTaxItem.taxRate?number />
+Importe= "${RCImporte?string["0.00"]}"
+<#assign sumaImportesConceptos = sumaImportesConceptos + RCImporte?string["0.00"]?number>
+
+Impuesto="${customTaxItem.satTaxCode}" TasaOCuota="${customTaxItem.taxRate?number?string["0.000000"]}" TipoFactor="${customTaxItem.taxFactorType}" />
+</#if>
+</#list>
+</cfdi:Traslados>
+</#if>
+<#if taxes.whTaxItems?has_content>
+<cfdi:Retenciones>
+<#list taxes.whTaxItems as customTaxItem>
+<cfdi:Retencion Base="${customTaxItem.taxBaseAmount?number?string["0.00"]}" Importe="${customTaxItem.taxAmount?number?string["0.00"]}" Impuesto="${customTaxItem.satTaxCode}" TasaOCuota="${customTaxItem.taxRate?number?string["0.000000"]}" TipoFactor="${customTaxItem.taxFactorType}" />
+</#list>
+</cfdi:Retenciones>
+</#if>
+</cfdi:Impuestos>
+</#if>
+<#if item.custcol_radi_numero_pedimento?has_content>
+<#assign rawPedimentos = item.custcol_radi_numero_pedimento>
+<#assign trimmedPedimentos = rawPedimentos?replace(r"(?i)<br\s*/?>", "")?replace(r"[\n\r]", "")>
+<#assign arrayPedimentos = trimmedPedimentos?split(",")>
+<#list arrayPedimentos as pedimento>
+<#assign formattedNumeroPedimento = pedimento?replace("<br />","")?trim>
+<#if formattedNumeroPedimento?has_content>
+<cfdi:InformacionAduanera NumeroPedimento="${formattedNumeroPedimento?xml}" />
+</#if>
+</#list>
+</#if>
+${getNodePair("cfdi:CuentaPredial", "Numero" ,item.custcol_mx_txn_line_sat_cadastre_id)}
+<#if customItem.parts?has_content>
+<#list customItem.parts as part>
+<#assign "partItem" = transaction.item[part.line?number]>
+<#assign "partSatCodes" = satCodes.items[part.line?number]>
+<cfdi:Parte Cantidad="${partItem.quantity?string["0.0"]}" ClaveProdServ="${partSatCodes.itemCode}" Descripcion=<#outputformat "XML">"${partItem.description}"</#outputformat> NoIdentificacion="${part.itemId}" Importe="${part.amount?number?string["0.00"]}" ValorUnitario="${part.rate?number?string["0.00"]}"/>
+</#list>
+</#if>
+</cfdi:Concepto>
+</#if>
+</#if>
+</#list>
+<#if transaction.shipmethod?has_content && transaction.shippingcost?has_content>
+<cfdi:Concepto
+Cantidad="1.000000"
+ClaveProdServ="78102203"
+ClaveUnidad="E48"
+Descripcion=<#outputformat "XML">"${transaction.shipmethod}"</#outputformat>
+Importe="${transaction.shippingcost?string["0.00"]}"
+
+ValorUnitario="${transaction.shippingcost?string["0.00"]}"
+Descuento="0.00"
+ObjetoImp="02">
+
+<cfdi:Impuestos>
+<cfdi:Traslados>
+<cfdi:Traslado Base="${transaction.shippingcost?string["0.00"]}" Importe="${transaction.shippingtaxamount?string["0.00"]}" Impuesto="002"
+<#assign sumaImportesConceptos = sumaImportesConceptos + RCImporte?string["0.00"]?number>
+TasaOCuota="0.160000" TipoFactor="Tasa" />
+</cfdi:Traslados>
+</cfdi:Impuestos>
+</cfdi:Concepto>
+</#if>
+</#if>
+</cfdi:Conceptos>
+
+
+<#if summary.includesWHTaxesWNotZeroBase == "true" || summary.includesTransferTaxesWNotZeroBase == "true">
+
+<#if summary.includesWHTaxesWNotZeroBase == "true" && summary.includesTransferTaxesWNotZeroBase == "true">
+<cfdi:Impuestos TotalImpuestosRetenidos="${byTaxObject.totalWithHoldTaxAmt?number?string["0.00"]}"
+
+<#if hasOnlyGroup==true>
+TotalImpuestosTrasladados="${(byTaxObject.totalNonWithHoldTaxAmt?number)?string["0.00"]}">
+<#else>
+TotalImpuestosTrasladados="${(byTaxObject.totalNonWithHoldTaxAmt?number+sumaImporteImpuestos)?string["0.00"]}">
+</#if>
+
+
+<#elseif summary.includesWHTaxesWNotZeroBase == "true">
+<cfdi:Impuestos TotalImpuestosRetenidos="${byTaxObject.totalWithHoldTaxAmt?number?string["0.00"]}">
+
+<#elseif summary.includesTransferTaxesWNotZeroBase == "true" && transaction.shipmethod?has_content && transaction.shippingcost?has_content>
+<#if hasOnlyGroup==true>
+<cfdi:Impuestos TotalImpuestosTrasladados="${(byTaxObject.totalNonWithHoldTaxAmt?number + transaction.shippingtaxamount)?string["0.00"]}">
+<#else>
+<cfdi:Impuestos TotalImpuestosTrasladados="${(byTaxObject.totalNonWithHoldTaxAmt?number+sumaImporteImpuestos + transaction.shippingtaxamount)?string["0.00"]}">
+</#if>
+
+
+<#elseif summary.includesTransferTaxesWNotZeroBase == "true">
+<#if hasOnlyGroup==true>
+<cfdi:Impuestos TotalImpuestosTrasladados="${(byTaxObject.totalNonWithHoldTaxAmt?number)?string["0.00"]}">
+<#else>
+<cfdi:Impuestos TotalImpuestosTrasladados="${(byTaxObject.totalNonWithHoldTaxAmt?number+sumaImporteImpuestos)?string["0.00"]}">
+</#if>
+
+
+</#if>
+
+
+
+
+
+
+
+
+
+<#if summary.includesWHTaxesWNotZeroBase == "true">
+<cfdi:Retenciones>
+<#list summary.whTaxesWNotZeroBase as customTaxItem>
+<cfdi:Retencion Importe="${customTaxItem.taxAmountByTaxObject?number?string["0.00"]}" Impuesto="${customTaxItem.satTaxCode}" />
+</#list>
+</cfdi:Retenciones>
+</#if>
+<#if summary.includesTransferTaxesWNotZeroBase == "true">
+<cfdi:Traslados>
+<#list summary.transferTaxesWNotZeroBase as customTaxItem>
+<#if !customTaxItem.taxFactorType?has_content || customTaxItem.taxFactorType != "Exento">
+
+<#assign RCTotalImporte = customTaxItem.totalTaxBaseAmount?number * customTaxItem.taxRate?number />
+
+<#if transaction.shipmethod?has_content && transaction.shippingcost?has_content>
+<#if hasOnlyGroup==true>
+<cfdi:Traslado Base="${(customTaxItem.totalTaxBaseAmount?number + transaction.shippingcost)?string["0.00"]}" Importe="${(RCTotalImpuestosTrasladados + transaction.shippingtaxamount)?string["0.00"]}" Impuesto="${customTaxItem.satTaxCode}" TasaOCuota="${customTaxItem.taxRate?number?string["0.000000"]}" TipoFactor="${customTaxItem.taxFactorType}" />
+<#else>
+<cfdi:Traslado Base="${(customTaxItem.totalTaxBaseAmount?number+sumaBases + transaction.shippingcost)?string["0.00"]}" Importe="${(RCTotalImpuestosTrasladados + transaction.shippingtaxamount)?string["0.00"]}" Impuesto="${customTaxItem.satTaxCode}" TasaOCuota="${customTaxItem.taxRate?number?string["0.000000"]}" TipoFactor="${customTaxItem.taxFactorType}" />
+</#if>
+</#if>
+
+<#if transaction.shippingcost?string == "">
+<#if hasOnlyGroup==true>
+<cfdi:Traslado Base="${(customTaxItem.totalTaxBaseAmount?number)?string["0.00"]}"
+<#else>
+<cfdi:Traslado Base="${(customTaxItem.totalTaxBaseAmount?number+sumaBases)?string["0.00"]}"
+</#if>
+Importe="${sumaImportesConceptos?string["0.00"]}"
+Impuesto="${customTaxItem.satTaxCode}" TasaOCuota="${customTaxItem.taxRate?number?string["0.000000"]}" TipoFactor="${customTaxItem.taxFactorType}" />
+</#if>
+</#if>
+</#list>
+</cfdi:Traslados>
+</#if>
+<#if summary.includesWHTaxesWNotZeroBase == "true" || summary.includesTransferTaxesWNotZeroBase == "true">
+</cfdi:Impuestos>
+</#if>
+</#if>
+
+<#if esComercioExterior>
+
+<#assign transactionXmlDataJson = "">
+<#if transaction.custbody_rc_transaction_xml_data?has_content>
+<#assign transactionXmlDataJson = transaction.custbody_rc_transaction_xml_data?eval_json>
+</#if>
+
+<cfdi:Complemento>
+<cce20:ComercioExterior Version="2.0"
+<#if transaction.custbody_mft_sat_reason_for_transfer?has_content>
+MotivoTraslado="${transaction.custbody_mft_sat_reason_for_transfer?split(" -")[0]!''}"
+</#if> TipoOperacion="2"
+ClaveDePedimento="A1"
+CertificadoOrigen="${transaction.custbody_mft_certificate_of_origin}" <#if transaction.custbody_mft_certificate_of_origin == "1" && transaction.custbody_mft_certificate_of_origin_num!="">
+NumCertificadoOrigen="${transaction.custbody_mft_certificate_of_origin_num}"
+</#if>
+Incoterm="${custom.foreignTradeInfo.satIncoterm}" Subdivision="0" <#if transaction.custbody_mft_comments != "">
+Observaciones="${transaction.custbody_mft_comments}"
+</#if>
+TipoCambioUSD="${custom.foreignTradeInfo.xRateUSD}"
+TotalUSD="${custom.foreignTradeInfo.totalUSD?number?string["0.00"]}"
+xmlns:cce20="http://www.sat.gob.mx/ComercioExterior20"> <cce20:Emisor>
+<cce20:Domicilio
+<#if custom.foreignTradeInfo.satAddressFields.Emisor.satcountry == "MEX">${getAttrPair("Calle",custom.foreignTradeInfo.satAddressFields.Emisor.streetname)}
+<#else>
+${getAttrPair("Calle",custom.foreignTradeInfo.satAddressFields.Emisor.address1)}</#if>
+${getAttrPair("NumeroExterior",custom.foreignTradeInfo.satAddressFields.Emisor.streetnumber)}
+${getAttrPair("NumeroInterior",custom.foreignTradeInfo.satAddressFields.Emisor.apartment)}
+<#if custom.foreignTradeInfo.satAddressFields.Emisor.satcountry == "MEX">${getAttrPair("Colonia",
+custom.foreignTradeInfo.satAddressFields.Emisor.colonia?left_pad(4)[0..*4]?trim)}
+<#else>${getAttrPair("Colonia",
+custom.foreignTradeInfo.satAddressFields.Emisor.colonia)}</#if>
+<#if custom.foreignTradeInfo.satAddressFields.Emisor.satcountry == "MEX">${getAttrPair("Localidad",shipAddress.city.text?left_pad(2)[0..*2]?trim)}
+<#else>
+${getAttrPair("Localidad",shipAddress.city.text)}</#if>
+<#if custom.foreignTradeInfo.satAddressFields.Emisor.satcountry == "MEX">${getAttrPair("Municipio",custom.foreignTradeInfo.satAddressFields.Emisor.village?left_pad(3)[0..*3]?trim)}
+<#else>
+${getAttrPair("Municipio",custom.foreignTradeInfo.satAddressFields.Emisor.village)}</#if>
+${getAttrPair("Estado",custom.foreignTradeInfo.satAddressFields.Emisor.satstate)}
+${getAttrPair("Pais",custom.foreignTradeInfo.satAddressFields.Emisor.satcountry)}
+${getAttrPair("CodigoPostal",custom.foreignTradeInfo.satAddressFields.Emisor.zip)}/>
+</cce20:Emisor>
+<cce20:Receptor<#if customer.custentity_mx_rfc == "XEXX010101000">
+NumRegIdTrib="${customer.custentity_efx_fe_numregidtrib}"</#if>> <cce20:Domicilio
+<#if custom.foreignTradeInfo.satAddressFields.Receptor.satcountry == "MEX">
+${getAttrPair("Calle",custom.foreignTradeInfo.satAddressFields.Receptor.streetname)}<#else>
+${getAttrPair("Calle",custom.foreignTradeInfo.satAddressFields.Receptor.address1)}</#if>
+${getAttrPair("NumeroExterior",custom.foreignTradeInfo.satAddressFields.Receptor.streetnumber)}
+${getAttrPair("NumeroInterior",custom.foreignTradeInfo.satAddressFields.Receptor.apartment)}
+<#if custom.foreignTradeInfo.satAddressFields.Receptor.satcountry == "MEX">${getAttrPair("Colonia",
+custom.foreignTradeInfo.satAddressFields.Receptor.colonia?left_pad(4)[0..*4]?trim)}<#else>${getAttrPair("Colonia",
+custom.foreignTradeInfo.satAddressFields.Receptor.colonia)}</#if>
+<#if custom.foreignTradeInfo.satAddressFields.Receptor.satcountry == "MEX">
+${getAttrPair("Localidad",custom.foreignTradeInfo.satAddressFields.Receptor.city?left_pad(2)[0..*2]?trim)}<#else>
+${getAttrPair("Localidad",custom.foreignTradeInfo.satAddressFields.Receptor.city)}</#if>
+<#if custom.foreignTradeInfo.satAddressFields.Receptor.satcountry == "MEX">
+${getAttrPair("Municipio",custom.foreignTradeInfo.satAddressFields.Receptor.village?left_pad(3)[0..*3]?trim)}<#else>
+${getAttrPair("Municipio",custom.foreignTradeInfo.satAddressFields.Receptor.village)}</#if>
+${getAttrPair("Estado",custom.foreignTradeInfo.satAddressFields.Receptor.satstate)}
+${getAttrPair("Pais",custom.foreignTradeInfo.satAddressFields.Receptor.satcountry)}
+${getAttrPair("CodigoPostal",custom.foreignTradeInfo.satAddressFields.Receptor.zip)}/>
+</cce20:Receptor>
+<#if transaction.custbody_mft_addressee?has_content && transaction.custbody_rc_transaction_xml_data?has_content>
+<#assign transactionJson = transaction.custbody_rc_transaction_xml_data?eval_json>
+<#assign shipAddress = transactionJson.shipAddress>
+<cce20:Destinatario
+<#if customer.custentity_efx_fe_numregidtrib?has_content>
+NumRegIdTrib="${customer.custentity_efx_fe_numregidtrib}"
+<#else>
+NumRegIdTrib="${transaction.custbody_mft_addressee.custentity_mx_rfc}"
+</#if>
+<#--Nombre="${transaction.custbody_mft_addressee.entityid}"-->
+>
+<cce20:Domicilio
+<#if shipAddress.country.text == "MEX">${getAttrPair("Calle",shipAddress.address1.text)}
+<#else>
+${getAttrPair("Calle",shipAddress.address1.text)}</#if>
+${getAttrPair("NumeroExterior",custom.foreignTradeInfo.satAddressFields.Destinatario.streetnumber)}
+${getAttrPair("NumeroInterior",custom.foreignTradeInfo.satAddressFields.Destinatario.apartment)}
+<#if shipAddress.country.text == "MEX">${getAttrPair("Colonia",
+custom.foreignTradeInfo.satAddressFields.Destinatario.colonia?left_pad(4)[0..*4]?trim)}
+<#else>${getAttrPair("Colonia",
+custom.foreignTradeInfo.satAddressFields.Destinatario.colonia)}</#if>
+<#if shipAddress.country.text == "MEX">${getAttrPair("Localidad",shipAddress.city.text?left_pad(2)[0..*2]?trim)}
+<#else>
+${getAttrPair("Localidad",shipAddress.city.text)}</#if>
+<#if shipAddress.country.text == "MEX">${getAttrPair("Municipio",custom.foreignTradeInfo.satAddressFields.Destinatario.village?left_pad(3)[0..*3]?trim)}
+<#else>
+${getAttrPair("Municipio",custom.foreignTradeInfo.satAddressFields.Destinatario.village)}</#if>
+${getAttrPair("Estado",shipAddress.state.text)}
+${getAttrPair("Pais",shipAddress.country.text)}
+${getAttrPair("CodigoPostal",shipAddress.zip.text)}/>
+</cce20:Destinatario>
+</#if>
+<cce20:Mercancias>
+<#list custom.foreignTradeInfo.items as FTItem>
+<#assign "item" = transaction.item[FTItem.line?number]>
+<cce20:Mercancia NoIdentificacion="${item.item}_${FTItem_index + 1}"
+<#if FTItem.satCustomsUnitCode != "99" && FTItem.satTariffItemCode!="">
+FraccionArancelaria="${FTItem.satTariffItemCode}"
+</#if>
+<#if FTItem.satCustomsUnitCode != "" && FTItem.satCustomsUnitPrice != "" && FTItem.satCustomsQuantity != "">
+CantidadAduana="${FTItem.satCustomsQuantity}"
+</#if>
+<#if FTItem.satCustomsUnitCode != "">
+UnidadAduana="${FTItem.satCustomsUnitCode?number?string["00"]}"
+</#if>
+<#if FTItem.satCustomsUnitPrice != "">
+ValorUnitarioAduana="${FTItem.satCustomsUnitPrice?number?string["0.00"]}"
+</#if>
+<#if FTItem.satUSDCustomsAmount != "">
+ValorDolares="${FTItem.satUSDCustomsAmount?number?string["0.00"]}"
+</#if>
+>
+<#if transactionXmlDataJson.items?has_content>
+<#assign "itemAuxiliarData" = transactionXmlDataJson.items[FTItem_index]>
+
+<#if itemAuxiliarData.inventoryDetail?has_content>
+
+<#list itemAuxiliarData.inventoryDetail as invDetail>
+
+<cce20:DescripcionesEspecificas
+<#if itemAuxiliarData.brandBMO.text != ""> Marca="${itemAuxiliarData.brandBMO.text}"</#if>
+<#if itemAuxiliarData.brandPCL.text != ""> Marca="${itemAuxiliarData.brandPCL.text}"</#if>
+Modelo="${item.item}_${FTItem_index + 1}"
+NumeroSerie="${invDetail.serialName}" />
+</#list>
+
+<#else>
+
+<cce20:DescripcionesEspecificas
+<#if itemAuxiliarData.brandBMO.text != ""> Marca="${itemAuxiliarData.brandBMO.text}"</#if>
+<#if itemAuxiliarData.brandPCL.text != ""> Marca="${itemAuxiliarData.brandPCL.text}"</#if>
+Modelo="${item.item}_${FTItem_index + 1}"
+NumeroSerie="" />
+
+</#if>
+
+</#if>
+</cce20:Mercancia>
+</#list>
+</cce20:Mercancias>
+</cce20:ComercioExterior>
+</cfdi:Complemento>
+
+</#if>
+<#if transaction.custbody_mx_cfdi_sat_addendum?has_content>
+${transaction.custbody_mx_cfdi_sat_addendum}
+</#if>
+</cfdi:Comprobante>
